@@ -1,0 +1,339 @@
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Control de Ingreso - Desfile 6 de Enero</title>
+
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #f2f4f7;
+      margin: 0;
+      padding: 18px;
+      color: #222;
+    }
+
+    .contenedor {
+      max-width: 500px;
+      margin: auto;
+      background: white;
+      padding: 20px;
+      border-radius: 14px;
+      box-shadow: 0 2px 12px #0002;
+      text-align: center;
+    }
+
+    h2 {
+      color: #17365d;
+      margin-top: 5px;
+    }
+
+    input {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 13px;
+      font-size: 17px;
+      margin: 12px 0;
+      border: 1px solid #bbb;
+      border-radius: 8px;
+    }
+
+    button {
+      width: 100%;
+      padding: 14px;
+      margin: 7px 0;
+      border: none;
+      border-radius: 8px;
+      font-size: 17px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+
+    #iniciar {
+      background: #176b36;
+      color: white;
+    }
+
+    #detener {
+      background: #555;
+      color: white;
+    }
+
+    #lector {
+      width: 100%;
+      margin-top: 15px;
+    }
+
+    #resultado {
+      margin-top: 18px;
+      padding: 16px;
+      border-radius: 9px;
+      white-space: pre-line;
+      font-size: 18px;
+      font-weight: bold;
+      background: #eee;
+    }
+
+    .verde {
+      background: #d8f3dc !important;
+      color: #176b36;
+    }
+
+    .rojo {
+      background: #f8d7da !important;
+      color: #9b1c25;
+    }
+
+    .gris {
+      background: #e9ecef !important;
+      color: #333;
+    }
+
+    .pequeno {
+      font-size: 13px;
+      color: #666;
+      margin-top: 15px;
+    }
+  </style>
+</head>
+
+<body>
+
+<div class="contenedor">
+
+  <h2>CONTROL DE INGRESO</h2>
+  <h3>Desfile 6 de Enero</h3>
+
+  <input
+    type="text"
+    id="funcionario"
+    placeholder="Nombre del funcionario"
+    autocomplete="name"
+  >
+
+  <button id="iniciar" onclick="iniciarEscaner()">
+    INICIAR ESCÁNER
+  </button>
+
+  <button id="detener" onclick="detenerEscaner()" disabled>
+    DETENER CÁMARA
+  </button>
+
+  <div id="lector"></div>
+
+  <div id="resultado" class="gris">
+    Esperando inicio del escáner...
+  </div>
+
+  <div class="pequeno">
+    Sistema de validación de boletas
+  </div>
+
+</div>
+
+<script>
+
+const URL_WORKER =
+  "https://twilight-night-361f.jquirozor.workers.dev/";
+
+let escaner = null;
+let procesando = false;
+let detenido = false;
+
+function mostrar(mensaje, clase) {
+  const elemento = document.getElementById("resultado");
+  elemento.textContent = mensaje;
+  elemento.className = clase;
+}
+
+async function iniciarEscaner() {
+
+  if (escaner !== null) return;
+
+  if (typeof Html5Qrcode === "undefined") {
+    mostrar(
+      "No se pudo cargar el lector QR. Revisa tu conexión a internet.",
+      "rojo"
+    );
+    return;
+  }
+
+  const funcionario =
+    document.getElementById("funcionario").value.trim();
+
+  if (!funcionario) {
+    mostrar("Escribe primero el nombre del funcionario.", "rojo");
+    document.getElementById("funcionario").focus();
+    return;
+  }
+
+  detenido = false;
+  procesando = false;
+
+  const botonIniciar = document.getElementById("iniciar");
+  const botonDetener = document.getElementById("detener");
+
+  botonIniciar.disabled = true;
+  botonDetener.disabled = false;
+
+  escaner = new Html5Qrcode("lector");
+
+  try {
+
+    await escaner.start(
+      { facingMode: "environment" },
+      {
+        fps: 10,
+        qrbox: { width: 250, height: 250 },
+        aspectRatio: 1
+      },
+
+      async (codigo) => {
+
+        if (procesando || detenido) return;
+
+        procesando = true;
+
+        try {
+          await escaner.pause(true);
+        } catch (e) {}
+
+        await validar(codigo);
+      },
+
+      () => {}
+    );
+
+    mostrar(
+      "Cámara activa. Acerca el código QR.",
+      "gris"
+    );
+
+  } catch (error) {
+
+    escaner = null;
+    botonIniciar.disabled = false;
+    botonDetener.disabled = true;
+
+    mostrar(
+      "ERROR DE CÁMARA:\n" +
+      "Tipo: " + (error.name || "Desconocido") + "\n" +
+      "Detalle: " + (error.message || String(error)),
+      "rojo"
+    );
+  }
+}
+
+async function validar(codigo) {
+
+  mostrar("Consultando boleta...", "gris");
+
+  const funcionario =
+    document.getElementById("funcionario").value.trim();
+
+  try {
+
+    const respuesta = await fetch(URL_WORKER, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        codigo: codigo,
+        funcionario: funcionario
+      })
+    });
+
+    const datos = await respuesta.json();
+
+    let mensaje =
+      "RESULTADO: " + datos.resultado +
+      "\nBOLETA: " + (datos.codigo || codigo);
+
+    if (datos.comprador) {
+      mensaje += "\nCOMPRADOR: " + datos.comprador;
+    }
+
+    if (datos.venta) {
+      mensaje += "\nVENTA: " + datos.venta;
+    }
+
+    if (datos.fecha) {
+      mensaje += "\nFECHA: " + datos.fecha;
+    }
+
+    if (datos.hora) {
+      mensaje += "\nHORA: " + datos.hora;
+    }
+
+    if (datos.mensaje) {
+      mensaje += "\nDETALLE: " + datos.mensaje;
+    }
+
+    if (datos.resultado === "AUTORIZADA") {
+      mostrar("✓ INGRESO AUTORIZADO\n\n" + mensaje, "verde");
+    } else {
+      mostrar("✗ ACCESO RECHAZADO\n\n" + mensaje, "rojo");
+    }
+
+  } catch (error) {
+
+    mostrar(
+      "ERROR DE CONEXIÓN:\n" +
+      (error.message || String(error)),
+      "rojo"
+    );
+
+  }
+
+  setTimeout(async () => {
+
+    if (!detenido && escaner !== null) {
+
+      try {
+        await escaner.resume();
+        procesando = false;
+        mostrar("Cámara activa. Lista para la siguiente boleta.", "gris");
+      } catch (error) {
+        mostrar("No se pudo reanudar el escáner.", "rojo");
+      }
+
+    } else {
+      procesando = false;
+    }
+
+  }, 3500);
+}
+
+async function detenerEscaner() {
+
+  detenido = true;
+  procesando = false;
+
+  const botonIniciar = document.getElementById("iniciar");
+  const botonDetener = document.getElementById("detener");
+
+  if (escaner !== null) {
+
+    try {
+      await escaner.stop();
+      escaner.clear();
+    } catch (error) {}
+
+    escaner = null;
+  }
+
+  botonIniciar.disabled = false;
+  botonDetener.disabled = true;
+
+  mostrar("Escáner detenido.", "gris");
+}
+
+</script>
+
+</body>
+</html>

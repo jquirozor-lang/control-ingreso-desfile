@@ -41,34 +41,67 @@
 
     button {
       width: 100%;
-      padding: 14px;
+      padding: 16px;
       margin: 7px 0;
       border: none;
       border-radius: 8px;
-      font-size: 17px;
+      font-size: 18px;
       font-weight: bold;
       cursor: pointer;
     }
 
-    #iniciar { background: #176b36; color: white; }
-    #detener { background: #555; color: white; }
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
 
-    #lector { width: 100%; margin-top: 15px; }
+    #iniciar {
+      background: #176b36;
+      color: white;
+    }
+
+    #detener {
+      background: #555;
+      color: white;
+    }
+
+    #siguiente {
+      background: #176b36;
+      color: white;
+      min-height: 58px;
+    }
+
+    #lector {
+      width: 100%;
+      margin-top: 15px;
+    }
 
     #resultado {
       margin-top: 18px;
-      padding: 16px;
+      padding: 20px 14px;
       border-radius: 9px;
       white-space: pre-line;
       overflow-wrap: anywhere;
-      font-size: 17px;
+      font-size: 19px;
       font-weight: bold;
       background: #eee;
+      min-height: 90px;
     }
 
-    .verde { background: #d8f3dc !important; color: #176b36; }
-    .rojo { background: #f8d7da !important; color: #9b1c25; }
-    .gris { background: #e9ecef !important; color: #333; }
+    .verde {
+      background: #d8f3dc !important;
+      color: #176b36;
+    }
+
+    .rojo {
+      background: #f8d7da !important;
+      color: #9b1c25;
+    }
+
+    .gris {
+      background: #e9ecef !important;
+      color: #333;
+    }
 
     .pequeno {
       font-size: 13px;
@@ -106,6 +139,10 @@
     Esperando inicio del escáner...
   </div>
 
+  <button id="siguiente" onclick="siguienteBoleta()" disabled>
+    SIGUIENTE BOLETA
+  </button>
+
   <div class="pequeno">
     Sistema de validación de boletas
   </div>
@@ -120,6 +157,7 @@ const URL_WORKER =
 let escaner = null;
 let procesando = false;
 let detenido = false;
+let resultadoListo = false;
 
 function mostrar(mensaje, clase) {
   const elemento = document.getElementById("resultado");
@@ -147,9 +185,11 @@ async function iniciarEscaner() {
 
   detenido = false;
   procesando = false;
+  resultadoListo = false;
 
   document.getElementById("iniciar").disabled = true;
   document.getElementById("detener").disabled = false;
+  document.getElementById("siguiente").disabled = true;
 
   escaner = new Html5Qrcode("lector");
 
@@ -172,14 +212,14 @@ async function iniciarEscaner() {
         mostrar(
           "¡CÓDIGO QR DETECTADO!\n\n" +
           "Código leído:\n" + codigo +
-          "\n\nPausando lector...",
+          "\n\nConsultando boleta...",
           "gris"
         );
 
         try {
           await escaner.pause(true);
         } catch (error) {
-          console.log("Aviso al pausar:", error);
+          console.log(error);
         }
 
         await validar(codigo);
@@ -218,12 +258,12 @@ async function validar(codigo) {
   try {
 
     mostrar(
-      "QR DETECTADO CORRECTAMENTE.\n\n" +
-      "Enviando información a Cloudflare...",
+      "QR DETECTADO.\n\nEnviando información al servidor...",
       "gris"
     );
 
     const controlador = new AbortController();
+
     const tiempoLimite = setTimeout(
       () => controlador.abort(),
       20000
@@ -248,13 +288,6 @@ async function validar(codigo) {
     } finally {
       clearTimeout(tiempoLimite);
     }
-
-    mostrar(
-      "CLOUDFLARE RESPONDIÓ.\n\n" +
-      "Código HTTP: " + respuesta.status +
-      "\nLeyendo respuesta...",
-      "gris"
-    );
 
     const texto = await respuesta.text();
 
@@ -312,54 +345,62 @@ async function validar(codigo) {
 
   } catch (error) {
 
-    if (error.name === "AbortError") {
-      mensajeFinal =
-        "ERROR: TIEMPO DE ESPERA AGOTADO.\n\n" +
-        "El servidor no respondió en 20 segundos.";
-    } else {
-      mensajeFinal =
-        "ERROR DE COMUNICACIÓN:\n\n" +
-        (error.message || String(error));
-    }
+    mensajeFinal =
+      "ERROR DE COMUNICACIÓN:\n\n" +
+      (error.name === "AbortError"
+        ? "El servidor no respondió en 20 segundos."
+        : (error.message || String(error)));
 
     claseFinal = "rojo";
   }
 
+  // EL RESULTADO QUEDA FIJO HASTA QUE SE PULSE SIGUIENTE
+
   mostrar(mensajeFinal, claseFinal);
 
-  setTimeout(async () => {
+  resultadoListo = true;
 
-    if (!detenido && escaner !== null) {
+  document.getElementById("siguiente").disabled = false;
+}
 
-      try {
-        await escaner.resume();
-        procesando = false;
+async function siguienteBoleta() {
 
-        mostrar(
-          "CÁMARA ACTIVA.\nLista para la siguiente boleta.",
-          "gris"
-        );
+  if (!resultadoListo || detenido || escaner === null) return;
 
-      } catch (error) {
+  resultadoListo = false;
+  procesando = false;
 
-        mostrar(
-          "ERROR AL REANUDAR EL LECTOR:\n" +
-          (error.message || String(error)),
-          "rojo"
-        );
-      }
+  document.getElementById("siguiente").disabled = true;
 
-    } else {
-      procesando = false;
-    }
+  try {
 
-  }, 5000);
+    await escaner.resume();
+
+    mostrar(
+      "CÁMARA ACTIVA.\nLista para la siguiente boleta.",
+      "gris"
+    );
+
+  } catch (error) {
+
+    mostrar(
+      "ERROR AL REANUDAR EL LECTOR:\n" +
+      (error.message || String(error)),
+      "rojo"
+    );
+
+    procesando = true;
+    document.getElementById("siguiente").disabled = false;
+  }
 }
 
 async function detenerEscaner() {
 
   detenido = true;
   procesando = false;
+  resultadoListo = false;
+
+  document.getElementById("siguiente").disabled = true;
 
   if (escaner !== null) {
 

@@ -27,10 +27,7 @@
       text-align: center;
     }
 
-    h2 {
-      color: #17365d;
-      margin-top: 5px;
-    }
+    h2 { color: #17365d; margin-top: 5px; }
 
     input {
       width: 100%;
@@ -53,45 +50,25 @@
       cursor: pointer;
     }
 
-    #iniciar {
-      background: #176b36;
-      color: white;
-    }
+    #iniciar { background: #176b36; color: white; }
+    #detener { background: #555; color: white; }
 
-    #detener {
-      background: #555;
-      color: white;
-    }
-
-    #lector {
-      width: 100%;
-      margin-top: 15px;
-    }
+    #lector { width: 100%; margin-top: 15px; }
 
     #resultado {
       margin-top: 18px;
       padding: 16px;
       border-radius: 9px;
       white-space: pre-line;
-      font-size: 18px;
+      overflow-wrap: anywhere;
+      font-size: 17px;
       font-weight: bold;
       background: #eee;
     }
 
-    .verde {
-      background: #d8f3dc !important;
-      color: #176b36;
-    }
-
-    .rojo {
-      background: #f8d7da !important;
-      color: #9b1c25;
-    }
-
-    .gris {
-      background: #e9ecef !important;
-      color: #333;
-    }
+    .verde { background: #d8f3dc !important; color: #176b36; }
+    .rojo { background: #f8d7da !important; color: #9b1c25; }
+    .gris { background: #e9ecef !important; color: #333; }
 
     .pequeno {
       font-size: 13px;
@@ -155,10 +132,7 @@ async function iniciarEscaner() {
   if (escaner !== null) return;
 
   if (typeof Html5Qrcode === "undefined") {
-    mostrar(
-      "No se pudo cargar el lector QR. Revisa tu conexión a internet.",
-      "rojo"
-    );
+    mostrar("ERROR: No se pudo cargar el lector QR.", "rojo");
     return;
   }
 
@@ -174,11 +148,8 @@ async function iniciarEscaner() {
   detenido = false;
   procesando = false;
 
-  const botonIniciar = document.getElementById("iniciar");
-  const botonDetener = document.getElementById("detener");
-
-  botonIniciar.disabled = true;
-  botonDetener.disabled = false;
+  document.getElementById("iniciar").disabled = true;
+  document.getElementById("detener").disabled = false;
 
   escaner = new Html5Qrcode("lector");
 
@@ -198,31 +169,39 @@ async function iniciarEscaner() {
 
         procesando = true;
 
+        mostrar(
+          "¡CÓDIGO QR DETECTADO!\n\n" +
+          "Código leído:\n" + codigo +
+          "\n\nPausando lector...",
+          "gris"
+        );
+
         try {
           await escaner.pause(true);
-        } catch (e) {}
+        } catch (error) {
+          console.log("Aviso al pausar:", error);
+        }
 
         await validar(codigo);
       },
 
       () => {}
+
     );
 
-    mostrar(
-      "Cámara activa. Acerca el código QR.",
-      "gris"
-    );
+    mostrar("CÁMARA ACTIVA.\nAcerca el código QR.", "gris");
 
   } catch (error) {
 
     escaner = null;
-    botonIniciar.disabled = false;
-    botonDetener.disabled = true;
+
+    document.getElementById("iniciar").disabled = false;
+    document.getElementById("detener").disabled = true;
 
     mostrar(
       "ERROR DE CÁMARA:\n" +
-      "Tipo: " + (error.name || "Desconocido") + "\n" +
-      "Detalle: " + (error.message || String(error)),
+      (error.name || "Desconocido") +
+      "\n" + (error.message || String(error)),
       "rojo"
     );
   }
@@ -230,28 +209,75 @@ async function iniciarEscaner() {
 
 async function validar(codigo) {
 
-  mostrar("Consultando boleta...", "gris");
-
   const funcionario =
     document.getElementById("funcionario").value.trim();
 
+  let mensajeFinal = "";
+  let claseFinal = "rojo";
+
   try {
 
-    const respuesta = await fetch(URL_WORKER, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        codigo: codigo,
-        funcionario: funcionario
-      })
-    });
+    mostrar(
+      "QR DETECTADO CORRECTAMENTE.\n\n" +
+      "Enviando información a Cloudflare...",
+      "gris"
+    );
 
-    const datos = await respuesta.json();
+    const controlador = new AbortController();
+    const tiempoLimite = setTimeout(
+      () => controlador.abort(),
+      20000
+    );
+
+    let respuesta;
+
+    try {
+
+      respuesta = await fetch(URL_WORKER, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          codigo: codigo,
+          funcionario: funcionario
+        }),
+        signal: controlador.signal
+      });
+
+    } finally {
+      clearTimeout(tiempoLimite);
+    }
+
+    mostrar(
+      "CLOUDFLARE RESPONDIÓ.\n\n" +
+      "Código HTTP: " + respuesta.status +
+      "\nLeyendo respuesta...",
+      "gris"
+    );
+
+    const texto = await respuesta.text();
+
+    let datos;
+
+    try {
+      datos = JSON.parse(texto);
+    } catch (error) {
+      throw new Error(
+        "Respuesta no válida del servidor: " +
+        texto.substring(0, 300)
+      );
+    }
+
+    if (!respuesta.ok) {
+      throw new Error(
+        "Error HTTP " + respuesta.status +
+        ": " + (datos.mensaje || texto)
+      );
+    }
 
     let mensaje =
-      "RESULTADO: " + datos.resultado +
+      "RESULTADO: " + (datos.resultado || "SIN RESULTADO") +
       "\nBOLETA: " + (datos.codigo || codigo);
 
     if (datos.comprador) {
@@ -275,20 +301,31 @@ async function validar(codigo) {
     }
 
     if (datos.resultado === "AUTORIZADA") {
-      mostrar("✓ INGRESO AUTORIZADO\n\n" + mensaje, "verde");
+      mensajeFinal =
+        "✓ INGRESO AUTORIZADO\n\n" + mensaje;
+      claseFinal = "verde";
     } else {
-      mostrar("✗ ACCESO RECHAZADO\n\n" + mensaje, "rojo");
+      mensajeFinal =
+        "✗ ACCESO RECHAZADO\n\n" + mensaje;
+      claseFinal = "rojo";
     }
 
   } catch (error) {
 
-    mostrar(
-      "ERROR DE CONEXIÓN:\n" +
-      (error.message || String(error)),
-      "rojo"
-    );
+    if (error.name === "AbortError") {
+      mensajeFinal =
+        "ERROR: TIEMPO DE ESPERA AGOTADO.\n\n" +
+        "El servidor no respondió en 20 segundos.";
+    } else {
+      mensajeFinal =
+        "ERROR DE COMUNICACIÓN:\n\n" +
+        (error.message || String(error));
+    }
 
+    claseFinal = "rojo";
   }
+
+  mostrar(mensajeFinal, claseFinal);
 
   setTimeout(async () => {
 
@@ -297,16 +334,26 @@ async function validar(codigo) {
       try {
         await escaner.resume();
         procesando = false;
-        mostrar("Cámara activa. Lista para la siguiente boleta.", "gris");
+
+        mostrar(
+          "CÁMARA ACTIVA.\nLista para la siguiente boleta.",
+          "gris"
+        );
+
       } catch (error) {
-        mostrar("No se pudo reanudar el escáner.", "rojo");
+
+        mostrar(
+          "ERROR AL REANUDAR EL LECTOR:\n" +
+          (error.message || String(error)),
+          "rojo"
+        );
       }
 
     } else {
       procesando = false;
     }
 
-  }, 3500);
+  }, 5000);
 }
 
 async function detenerEscaner() {
@@ -314,23 +361,22 @@ async function detenerEscaner() {
   detenido = true;
   procesando = false;
 
-  const botonIniciar = document.getElementById("iniciar");
-  const botonDetener = document.getElementById("detener");
-
   if (escaner !== null) {
 
     try {
       await escaner.stop();
       escaner.clear();
-    } catch (error) {}
+    } catch (error) {
+      console.log(error);
+    }
 
     escaner = null;
   }
 
-  botonIniciar.disabled = false;
-  botonDetener.disabled = true;
+  document.getElementById("iniciar").disabled = false;
+  document.getElementById("detener").disabled = true;
 
-  mostrar("Escáner detenido.", "gris");
+  mostrar("ESCÁNER DETENIDO.", "gris");
 }
 
 </script>
